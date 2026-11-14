@@ -1,0 +1,89 @@
+# Окружение для локальной разработки.
+#   docker compose up -d postgres redis      только база и брокер, сервис запускается из исходников
+#   docker compose --profile app up --build  сервис целиком в контейнерах
+name: pier
+
+x-app: &app
+  build: .
+  profiles: ["app"]
+  environment:
+    PIER_DATABASE_URL: postgresql+psycopg://pier:pier@postgres:5432/pier
+    PIER_BROKER_URL: redis://redis:6379/0
+    PIER_AUTH__ISSUER: ${PIER_AUTH__ISSUER:-pier-dev}
+    PIER_AUTH__AUDIENCE: ${PIER_AUTH__AUDIENCE:-pier}
+    PIER_AUTH__JWKS_URL: ${PIER_AUTH__JWKS_URL:-}
+    PIER_AUTH__JWKS_FILE: ${PIER_AUTH__JWKS_FILE_IN_CONTAINER-/dev-keys/jwks.json}
+    PIER_AUTHZ__MODE: ${PIER_AUTHZ__MODE:-roles}
+    PIER_AUTHZ__PDP_URL: ${PIER_AUTHZ__PDP_URL:-}
+    PIER_AUTHZ__ROLES: '{"admin":["*"]}'
+  volumes:
+    - ./.dev:/dev-keys:ro
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: pier
+      POSTGRES_PASSWORD: pier
+      POSTGRES_DB: pier
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres-init.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pier -d pier"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    command: ["uvicorn", "pier.api.main:create_app_from_env", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  worker:
+    <<: *app
+    # Один процесс: адаптер fake хранит кластеры в памяти процесса.
+    command: ["celery", "-A", "pier.worker.app", "worker", "--pool", "solo", "--loglevel", "info"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  beat:
+    <<: *app
+    command: ["celery", "-A", "pier.worker.app", "beat", "--loglevel", "info", "--schedule", "/tmp/celerybeat-schedule"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:

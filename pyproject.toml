@@ -1,0 +1,102 @@
+[project]
+name = "pier"
+version = "0.1.0"
+description = "Сервис создания Kubernetes-кластеров для платформ разработки"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "alembic>=1.14",
+    "celery[redis]>=5.5",
+    "fastapi>=0.115",
+    "httpx>=0.27",
+    "prometheus-client>=0.21",
+    "psycopg[binary]>=3.2",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "pyjwt[crypto]>=2.10",
+    "sqlalchemy>=2.0.36",
+    "uvicorn[standard]>=0.32",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.13",
+    "poethepoet>=0.31",
+    "pre-commit>=4.0",
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "ruff>=0.8",
+    "testcontainers[postgres]>=4.9",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pier"]
+
+# Команды разработки: uv run poe <имя>
+[tool.poe.tasks]
+lint = { sequence = [{ cmd = "ruff check ." }, { cmd = "ruff format --check ." }], help = "Проверка стиля" }
+fmt = { sequence = [{ cmd = "ruff check --fix ." }, { cmd = "ruff format ." }], help = "Исправление стиля" }
+types = { cmd = "mypy", help = "Проверка типов" }
+test = { cmd = "pytest", help = "Все тесты. База в контейнере либо PIER_TEST_DATABASE_URL" }
+test-unit = { cmd = "pytest -m 'not db'", help = "Тесты без базы данных" }
+check = { sequence = ["lint", "types", "test"], help = "Всё, что проверяет CI" }
+up = { cmd = "docker compose up -d postgres redis", help = "Поднять PostgreSQL и Redis" }
+down = { cmd = "docker compose down", help = "Остановить окружение" }
+migrate = { cmd = "alembic upgrade head", help = "Применить миграции" }
+api = { cmd = "uvicorn pier.api.main:create_app_from_env --factory --reload --port 8000", help = "Сервер API" }
+worker = { cmd = "celery -A pier.worker.app worker --pool solo --loglevel info", help = "Исполнитель задач" }
+beat = { cmd = "celery -A pier.worker.app beat --loglevel info", help = "Планировщик" }
+openapi = { cmd = "python -m pier.api.openapi openapi/openapi.json", help = "Обновить файл OpenAPI" }
+dev-token = { cmd = "python scripts/dev_token.py", help = "Ключ и токен для локальной разработки" }
+smoke = { cmd = "python scripts/smoke.py", help = "Сквозной сценарий на запущенном сервисе" }
+stack = { cmd = "docker compose --profile app up -d --build", help = "Сервис целиком в контейнерах" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = ["db: тесту нужна база данных PostgreSQL"]
+filterwarnings = ["error::sqlalchemy.exc.SAWarning"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PT", "RUF", "S", "DTZ", "T20"]
+ignore = [
+    "RUF001", # кириллица в строках
+    "RUF002", # кириллица в docstring
+    "RUF003", # кириллица в комментариях
+    "B008",   # Depends() в значениях по умолчанию: принятый приём FastAPI
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+"scripts/**" = ["T20"]
+"migrations/**" = ["E501"]
+
+[tool.mypy]
+files = ["src", "tests"]
+python_version = "3.13"
+strict = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["celery.*", "testcontainers.*", "kombu.*"]
+ignore_missing_imports = true
+follow_untyped_imports = true
+
+[[tool.mypy.overrides]]
+# У Celery нет аннотаций типов.
+module = ["pier.worker.*", "pier.container"]
+disallow_untyped_calls = false
+disallow_untyped_decorators = false
+
+[tool.coverage.run]
+source = ["pier"]
+branch = true
