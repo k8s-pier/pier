@@ -315,11 +315,14 @@ class OutboxEvent(Sequenced, Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     next_attempt_at: Mapped[datetime | None]
     delivered_at: Mapped[datetime | None]
+    # Доставка прекращена: событие не удалось отправить за отведённое время.
+    failed_at: Mapped[datetime | None]
+    last_error: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
         Index(
             "ix_outbox_events_pending",
             "created_at",
-            postgresql_where=text("delivered_at IS NULL"),
+            postgresql_where=text("delivered_at IS NULL AND failed_at IS NULL"),
         ),
     )
