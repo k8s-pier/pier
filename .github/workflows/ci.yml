@@ -49,6 +49,40 @@ jobs:
       - name: Тесты
         run: uv run pytest --cov --cov-report=term-missing
 
+  docker-adapter:
+    name: Адаптер Docker на Cluster API
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Пределы inotify для узлов в контейнерах
+        run: |
+          sudo sysctl -w fs.inotify.max_user_watches=1048576
+          sudo sysctl -w fs.inotify.max_user_instances=8192
+      - name: Инструменты
+        run: |
+          bash scripts/install-tools.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: MGMT-кластер
+        run: bash deploy/mgmt/up.sh
+      - name: Зависимости
+        run: uv sync --frozen
+      - name: Контрактные тесты
+        env:
+          PIER_TEST_MGMT_KUBECONFIG: ${{ github.workspace }}/.dev/mgmt.kubeconfig
+        run: uv run pytest -m mgmt -v --durations=0
+      - name: Состояние при ошибке
+        if: failure()
+        env:
+          KUBECONFIG: ${{ github.workspace }}/.dev/mgmt.kubeconfig
+        run: |
+          kubectl get cluster,kubeadmcontrolplane,machinedeployment,machine -A || true
+          docker ps -a || true
+          kubectl -n capd-system logs deploy/capd-controller-manager --tail 100 || true
+
   image:
     name: Сборка образа
     runs-on: ubuntu-latest

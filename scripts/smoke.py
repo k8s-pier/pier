@@ -6,6 +6,7 @@
 
     uv run poe smoke
     uv run poe smoke --url http://localhost:8000 --token "$(uv run poe -q dev-token)"
+    uv run poe smoke --provider docker     настоящий кластер, нужен MGMT-кластер
 """
 
 from __future__ import annotations
@@ -27,8 +28,16 @@ def main() -> None:
     parser.add_argument("--url", default="http://localhost:8000")
     parser.add_argument("--token", default=None, help="по умолчанию создаётся dev_token.py")
     parser.add_argument("--tenant", default="team-a")
-    parser.add_argument("--timeout", type=float, default=120)
+    parser.add_argument("--provider", default="fake", help="fake или docker")
+    parser.add_argument("--k8s-version", default=None)
+    parser.add_argument("--timeout", type=float, default=None, help="секунд на один переход")
     args = parser.parse_args()
+
+    real = args.provider != "fake"
+    version = args.k8s_version or ("1.35.8" if real else "1.31")
+    zone = "local" if real else "zone-a"
+    # Настоящему кластеру нужны минуты, адаптеру без внешних систем секунды.
+    timeout = args.timeout or (900 if real else 120)
 
     token = (
         args.token
@@ -49,7 +58,7 @@ def main() -> None:
         return response
 
     def wait(cluster_id: str, phase: str) -> None:
-        deadline = time.monotonic() + args.timeout
+        deadline = time.monotonic() + timeout
         current = ""
         while time.monotonic() < deadline:
             current = client.get(f"{tenant}/clusters/{cluster_id}").json()["phase"]
@@ -73,14 +82,14 @@ def main() -> None:
         201,
         json={
             "name": f"smoke-{suffix}",
-            "provider": "fake",
-            "k8s_version": "1.31",
+            "provider": args.provider,
+            "k8s_version": version,
             "defaults": {
                 "control_plane": {"count": 1, "flavor": "2vcpu-4gb", "disk_gb": 50},
                 "node_pools": [
                     {"name": "default", "flavor": "2vcpu-4gb", "disk_gb": 50, "count": 2}
                 ],
-                "zone": "zone-a",
+                "zone": zone,
             },
         },
     ).json()

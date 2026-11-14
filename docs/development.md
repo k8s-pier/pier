@@ -69,9 +69,45 @@ uv run poe dev-token --sub bob --groups team-b --roles developer --hours 1
 - `tests/test_unit.py`: без базы;
 - `tests/test_reconcile.py`: квоты и цикл согласования на PostgreSQL с адаптером `fake`;
 - `tests/test_api.py`: сценарии API от запроса до базы;
-- `tests/test_contract.py`: контрактные тесты адаптеров, соответствие миграций моделям, актуальность файла OpenAPI.
+- `tests/test_capi.py`: адаптер Cluster API и адаптер Docker без кластера;
+- `tests/test_contract.py`: контрактные тесты адаптеров (для `docker` на настоящем MGMT-кластере, пометка `mgmt`), соответствие миграций моделям, актуальность файла OpenAPI.
 
 Время в тестах не идёт само: `clock.advance(hours=1)`. Облако тоже под управлением теста: `adapter.settle_ticks = 3` (переход занимает три чтения статуса), `adapter.fail_next("apply_cluster", PermanentError(...))`, `adapter.stuck = True`.
+
+## Настоящие кластеры: адаптер Docker
+
+Адаптер `docker` создаёт кластеры через Cluster API и провайдер CAPD: узлы кластера это контейнеры на той же машине, Kubernetes в них настоящий. Нужен Linux или WSL 2 с Docker Engine внутри дистрибутива (не Docker Desktop: адреса контейнеров должны быть доступны с машины, где работает исполнитель).
+
+```sh
+uv run poe tools        # kind, clusterctl, kubectl в ~/.local/bin
+uv run poe mgmt-up      # MGMT-кластер: kind, Cluster API, CAPD; kubeconfig в .dev/mgmt.kubeconfig
+uv run poe mgmt-down    # удалить MGMT-кластер и его WL-кластеры
+```
+
+Контрактные тесты адаптера на этом кластере (создают настоящий кластер, около 10 минут):
+
+```sh
+PIER_TEST_MGMT_KUBECONFIG=$PWD/.dev/mgmt.kubeconfig uv run poe test-mgmt
+```
+
+Сервис с адаптером `docker`:
+
+```sh
+export PIER_PROVIDERS='["docker"]'
+export PIER_CAPI__KUBECONFIG=$PWD/.dev/mgmt.kubeconfig
+uv run poe api          # и worker, beat в отдельных окнах
+```
+
+Шаблон для такого кластера: `provider: docker`, `k8s_version: 1.35.8` (версия должна совпадать с образом `kindest/node`), зона `local`.
+
+Что нужно знать:
+
+- **Пределы inotify.** При значениях по умолчанию рабочие узлы не присоединяются, в журнале containerd «too many open files». `mgmt-up` проверяет предел и подсказывает команду. В WSL она выполняется под root: `wsl -u root`.
+- **WSL выгружает дистрибутив**, когда в нём не остаётся процессов, и вместе с ним останавливаются Docker и все кластеры. На время работы держите открытый терминал WSL.
+- **Работать нужно в файловой системе WSL** (`~/...`), а не в `/mnt/c`: там нет прав Unix и всё заметно медленнее.
+- Объекты кластера в MGMT: пространство имён `pier-<тенант>-<хэш>`, имя `c-<идентификатор без дефисов>`. Контейнеры узлов называются так же.
+
+Без кластера адаптер проверяют тесты `tests/test_capi.py`: MGMT-кластер и Docker в них заменены объектами в памяти.
 
 ## Изменение схемы базы
 
@@ -93,8 +129,9 @@ uv run poe openapi
 ## Новый адаптер провайдера
 
 1. Класс с операциями из `pier.providers.base.ProviderAdapter`. Операции идемпотентны и не ждут завершения.
-2. Регистрация имени в `pier.providers.build_registry`.
-3. Добавить адаптер в `ADAPTERS` в `tests/test_contract.py` и пройти контрактные тесты.
+2. Для облака с провайдером Cluster API: наследник `pier.providers.capi.CapiAdapter`. Ему остаются объекты инфраструктуры, остановка и запуск машин, справочники и цены.
+3. Регистрация имени в `pier.providers.build_registry`.
+4. Добавить адаптер в `ADAPTERS` в `tests/test_contract.py` и пройти контрактные тесты.
 
 Остальной код при этом не меняется. Если меняется, это недостаток интерфейса.
 

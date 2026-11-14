@@ -7,8 +7,10 @@ requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.14",
     "celery[redis]>=5.5",
+    "docker>=7.1",
     "fastapi>=0.115",
     "httpx>=0.27",
+    "kubernetes>=31.0",
     "prometheus-client>=0.21",
     "psycopg[binary]>=3.2",
     "pydantic>=2.9",
@@ -53,12 +55,19 @@ beat = { cmd = "celery -A pier.worker.app beat --loglevel info", help = "Пла�
 openapi = { cmd = "python -m pier.api.openapi openapi/openapi.json", help = "Обновить файл OpenAPI" }
 dev-token = { cmd = "python scripts/dev_token.py", help = "Ключ и токен для локальной разработки" }
 smoke = { cmd = "python scripts/smoke.py", help = "Сквозной сценарий на запущенном сервисе" }
+tools = { cmd = "bash scripts/install-tools.sh", help = "kind, clusterctl, kubectl в ~/.local/bin (Linux, WSL)" }
+mgmt-up = { cmd = "bash deploy/mgmt/up.sh", help = "Локальный MGMT-кластер: kind, Cluster API, CAPD" }
+mgmt-down = { cmd = "bash deploy/mgmt/up.sh down", help = "Удалить MGMT-кластер и его WL-кластеры" }
+test-mgmt = { cmd = "pytest -m mgmt -x -v", help = "Контрактные тесты адаптера Docker на MGMT-кластере" }
 stack = { cmd = "docker compose --profile app up -d --build", help = "Сервис целиком в контейнерах" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
-markers = ["db: тесту нужна база данных PostgreSQL"]
+markers = [
+    "db: тесту нужна база данных PostgreSQL",
+    "mgmt: тесту нужен MGMT-кластер с Cluster API и CAPD (PIER_TEST_MGMT_KUBECONFIG)",
+]
 filterwarnings = ["error::sqlalchemy.exc.SAWarning"]
 
 [tool.ruff]
@@ -87,13 +96,13 @@ strict = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["celery.*", "testcontainers.*", "kombu.*"]
+module = ["celery.*", "testcontainers.*", "kombu.*", "kubernetes.*", "docker.*", "yaml"]
 ignore_missing_imports = true
 follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
-# У Celery нет аннотаций типов.
-module = ["pier.worker.*", "pier.container"]
+# У Celery, клиента Kubernetes и Docker SDK нет аннотаций типов.
+module = ["pier.worker.*", "pier.container", "pier.providers.capi", "pier.providers.docker", "tests.test_contract"]
 disallow_untyped_calls = false
 disallow_untyped_decorators = false
 

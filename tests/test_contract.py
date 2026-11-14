@@ -7,7 +7,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import os
+import time
+import uuid
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -28,21 +31,60 @@ from pier.providers.base import (
     PermanentError,
     ProviderAdapter,
 )
+from pier.providers.capi import MgmtClient
+from pier.providers.docker import DockerAdapter
 from pier.providers.fake import FakeAdapter
 from pier.resources import RESOURCE_FIELDS, ResourceVector
+
+
+def docker_adapter() -> ProviderAdapter:
+    """Адаптер Docker на настоящем MGMT-кластере: deploy/mgmt/up.sh."""
+    kubeconfig = os.environ.get("PIER_TEST_MGMT_KUBECONFIG")
+    if not kubeconfig:
+        pytest.skip("не задан PIER_TEST_MGMT_KUBECONFIG")
+    return DockerAdapter(MgmtClient(kubeconfig, None))
+
 
 ADAPTERS: dict[str, Callable[[], ProviderAdapter]] = {
     "fake": FakeAdapter,
     "fake-slow": lambda: FakeAdapter(settle_ticks=2),
+    "docker": docker_adapter,
 }
+# Сколько секунд ждать между чтениями статуса. Настоящему кластеру нужно время.
+POLL_SECONDS = {"docker": 5.0}
+# Настоящий адаптер хранит кластер между тестами: операции идемпотентны, поэтому
+# каждый тест приводит один и тот же кластер к нужному ему виду.
+CLUSTER_ID = str(uuid.uuid4())
+
+_poll = 0.0
 
 
-@pytest.fixture(params=sorted(ADAPTERS))
-def provider(request: pytest.FixtureRequest) -> ProviderAdapter:
-    return ADAPTERS[request.param]()
+@pytest.fixture(params=["fake", "fake-slow", pytest.param("docker", marks=pytest.mark.mgmt)])
+def provider(request: pytest.FixtureRequest) -> Iterator[ProviderAdapter]:
+    global _poll
+    _poll = POLL_SECONDS.get(request.param, 0.0)
+    yield ADAPTERS[request.param]()
+    _poll = 0.0
 
 
-def make_spec(adapter: ProviderAdapter, workers: int = 2, cluster_id: str = "c-1") -> ClusterSpec:
+@pytest.fixture(scope="module", autouse=True)
+def remove_real_cluster() -> Iterator[None]:
+    """После всех тестов убрать кластер настоящего адаптера, даже если тест упал."""
+    yield
+    if os.environ.get("PIER_TEST_MGMT_KUBECONFIG"):
+        adapter = docker_adapter()
+        ref = ClusterRef(cluster_id=CLUSTER_ID, tenant_id="team-a")
+        adapter.delete_cluster(ref)
+        for _ in range(120):
+            if adapter.get_status(ref).state is InfraState.ABSENT:
+                adapter.delete_cluster(ref)
+                break
+            time.sleep(5)
+
+
+def make_spec(
+    adapter: ProviderAdapter, workers: int = 2, cluster_id: str = CLUSTER_ID
+) -> ClusterSpec:
     options = adapter.list_options()
     flavor = options.flavors[0].name
     return ClusterSpec(
@@ -62,6 +104,7 @@ def wait_for(
     for _ in range(200):
         if done(adapter.get_status(ref)):
             return
+        time.sleep(_poll)
     pytest.fail("состояние не достигнуто за ограниченное число проверок")
 
 
@@ -101,7 +144,15 @@ def test_3_apply_scales_pools(provider: ProviderAdapter) -> None:
 
 def test_4_kubeconfig_is_returned(provider: ProviderAdapter) -> None:
     spec = running(provider)
-    assert "kind: Config" in provider.get_kubeconfig(spec.ref)
+    kubeconfig = provider.get_kubeconfig(spec.ref)
+    assert "kind: Config" in kubeconfig
+    if isinstance(provider, DockerAdapter):
+        # С полученным файлом API кластера отвечает, и узлы на месте.
+        import yaml
+        from kubernetes import client, config
+
+        api = client.CoreV1Api(config.new_client_from_config_dict(yaml.safe_load(kubeconfig)))
+        assert len(api.list_node().items) == 3
 
 
 def test_5_resources_for_reference_spec(provider: ProviderAdapter) -> None:
@@ -136,7 +187,7 @@ def test_7_delete_reaches_absent(provider: ProviderAdapter) -> None:
 
 
 def test_8_status_of_missing_cluster(provider: ProviderAdapter) -> None:
-    ref = ClusterRef(cluster_id="never-existed", tenant_id="team-a")
+    ref = ClusterRef(cluster_id=str(uuid.uuid4()), tenant_id="team-a")
     assert provider.get_status(ref).state is InfraState.ABSENT
 
 
