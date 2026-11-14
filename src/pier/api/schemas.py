@@ -9,9 +9,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from pier import costs, quotas
+from pier import costs, quotas, schedules
 from pier.errors import InvalidRequest
-from pier.models import AuditRecord, Cluster, LifecycleEvent, Template
+from pier.models import AuditRecord, Cluster, LifecycleEvent, SleepSchedule, Template
 from pier.resources import ResourceVector
 from pier.templates import NAME_PATTERN, TemplateDefaults, TemplateLimits
 
@@ -201,12 +201,64 @@ class NodePoolIn(Strict):
     disk_gb: int | None = Field(default=None, gt=0)
 
 
+Day = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+class SleepWindow(Strict):
+    """Окно сна. Относится к дню начала; если конец не позже начала, окно
+    заканчивается на следующий день."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    days: list[Day] = Field(min_length=1)
+    start: str = Field(alias="from", pattern=r"^([01]\d|2[0-3]):[0-5]\d$", examples=["20:00"])
+    end: str = Field(alias="to", pattern=r"^(([01]\d|2[0-3]):[0-5]\d|24:00)$", examples=["08:00"])
+
+
+class SleepScheduleIn(Strict):
+    # Название часового пояса из базы IANA, например Europe/Moscow.
+    timezone: str = Field(min_length=1, max_length=64)
+    windows: list[SleepWindow] = Field(min_length=1, max_length=schedules.MAX_WINDOWS)
+    enabled: bool = True
+
+    def raw_windows(self) -> list[dict[str, Any]]:
+        return [w.model_dump(by_alias=True) for w in self.windows]
+
+
+class TransitionOut(BaseModel):
+    at: datetime
+    action: Literal["sleep", "wake"]
+
+
+class SleepScheduleOut(BaseModel):
+    timezone: str
+    windows: list[SleepWindow]
+    enabled: bool
+    set_by: str
+    set_at: datetime
+    # Ближайшая граница окна. Время в UTC.
+    next: TransitionOut | None
+
+    @classmethod
+    def of(cls, schedule: SleepSchedule, now: datetime) -> SleepScheduleOut:
+        upcoming = schedules.upcoming(schedule, now)
+        return cls(
+            timezone=schedule.timezone,
+            windows=[SleepWindow.model_validate(w) for w in schedule.windows],
+            enabled=schedule.enabled,
+            set_by=schedule.set_by,
+            set_at=schedule.set_at,
+            next=TransitionOut(at=upcoming.at, action=upcoming.kind) if upcoming else None,
+        )
+
+
 class ClusterCreate(Strict):
     name: str = Field(pattern=NAME_PATTERN)
     template_id: uuid.UUID
     node_pools: list[NodePoolIn] | None = None
     # Длительность в формате ISO 8601, например P14D.
     ttl: timedelta | None = None
+    sleep_schedule: SleepScheduleIn | None = None
 
 
 class NodePoolScale(Strict):
@@ -347,7 +399,7 @@ class CostEstimateOut(BaseModel):
     currency: str
     per_hour: str
     per_month: str
-    # Появится вместе с расписанием сна.
+    # Заполняется, если в запросе есть расписание сна.
     per_month_with_schedule: str | None = None
     breakdown: list[BreakdownOut]
     catalog: CatalogOut
@@ -359,6 +411,9 @@ class CostEstimateOut(BaseModel):
             currency=estimate.currency,
             per_hour=costs.money(estimate.per_hour),
             per_month=costs.money(estimate.per_month),
+            per_month_with_schedule=costs.money(estimate.per_month_with_schedule)
+            if estimate.per_month_with_schedule is not None
+            else None,
             breakdown=[
                 BreakdownOut(
                     resource=line.resource,

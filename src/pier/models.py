@@ -208,6 +208,27 @@ class NodePool(Base):
     __table_args__ = (Index("uq_node_pools_cluster_name", "cluster_id", "name", unique=True),)
 
 
+# --- K-13. Расписание сна ---
+
+
+class SleepSchedule(Base):
+    """Окна сна кластера в местном времени. Разбор и границы в ``pier.schedules``."""
+
+    __tablename__ = "sleep_schedules"
+
+    cluster_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("clusters.id", ondelete="CASCADE"), primary_key=True
+    )
+    timezone: Mapped[str] = mapped_column(String(64))
+    windows: Mapped[list[Any]]
+    enabled: Mapped[bool] = mapped_column(default=True)
+    # Кто и когда настроил: основание в аудите действий по расписанию.
+    set_by: Mapped[str] = mapped_column(String(255))
+    set_at: Mapped[datetime]
+    # До какого момента границы уже обработаны планировщиком.
+    checked_until: Mapped[datetime]
+
+
 # --- K-12. Учёт стоимости ---
 
 

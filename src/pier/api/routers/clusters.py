@@ -7,7 +7,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
 
-from pier import clusters, events, quotas, templates
+from pier import clusters, events, quotas, schedules, templates
 from pier.api.context import Ctx, get_ctx
 from pier.api.schemas import (
     ClusterCreate,
@@ -16,10 +16,18 @@ from pier.api.schemas import (
     ClusterPatch,
     LifecycleEventList,
     LifecycleEventOut,
+    SleepScheduleIn,
+    SleepScheduleOut,
     decode_cursor,
     encode_cursor,
 )
-from pier.errors import AlreadyIssued, InvalidRequest, InvalidState, ProviderUnavailable
+from pier.errors import (
+    AlreadyIssued,
+    InvalidRequest,
+    InvalidState,
+    NotFound,
+    ProviderUnavailable,
+)
 from pier.phases import Phase
 from pier.providers.base import ProviderError
 
@@ -66,14 +74,17 @@ def create_cluster(tenant: str, body: ClusterCreate, ctx: Ctx = Depends(get_ctx)
         else None,
         ttl=body.ttl,
     )
+    if body.sleep_schedule is not None:
+        schedules.check_provider(ctx.container.providers, template.provider)
+        schedules.validate(body.sleep_schedule.timezone, body.sleep_schedule.raw_windows())
     properties = {
         "name": body.name,
         "provider": template.provider,
         "requested": draft.resources.as_dict(),
     }
     ctx.authorize("cluster.create", tenant=tenant, resource_id="new", properties=properties)
-    if body.ttl is not None:
-        # Срок жизни задан пользователем: это отдельное действие.
+    if body.ttl is not None or body.sleep_schedule is not None:
+        # Срок жизни или расписание задал пользователь: это отдельное действие.
         ctx.authorize("cluster.schedule", tenant=tenant, resource_id="new", properties=properties)
 
     with ctx.transaction() as session:
@@ -84,6 +95,17 @@ def create_cluster(tenant: str, body: ClusterCreate, ctx: Ctx = Depends(get_ctx)
             subject=ctx.subject.id,
             now=ctx.now(),
         )
+        if body.sleep_schedule is not None:
+            schedules.put(
+                session,
+                ctx.container.providers,
+                cluster,
+                timezone=body.sleep_schedule.timezone,
+                windows=body.sleep_schedule.raw_windows(),
+                enabled=body.sleep_schedule.enabled,
+                subject=ctx.subject.id,
+                now=ctx.now(),
+            )
         ctx.audit(
             session,
             "cluster.create",
@@ -278,6 +300,71 @@ def issue_kubeconfig(tenant: str, cluster_id: uuid.UUID, ctx: Ctx = Depends(get_
             "Cache-Control": "no-store",
         },
     )
+
+
+@router.get("/{cluster_id}/schedule", summary="Расписание сна")
+def get_schedule(
+    tenant: str, cluster_id: uuid.UUID, ctx: Ctx = Depends(get_ctx)
+) -> SleepScheduleOut:
+    ctx.authorize_cluster(tenant, cluster_id, "cluster.read")
+    with ctx.transaction() as session:
+        cluster = clusters.get_cluster(session, tenant, cluster_id)
+        schedule = schedules.find(session, cluster.id)
+        if schedule is None:
+            raise NotFound("У кластера нет расписания сна")
+        return SleepScheduleOut.of(schedule, ctx.now())
+
+
+@router.put(
+    "/{cluster_id}/schedule",
+    summary="Задать расписание сна",
+    description=(
+        "Заменяет расписание целиком. Расписание меняет состояние кластера только на "
+        "границах окон: если сейчас идёт окно сна, кластер уснёт на следующем начале окна."
+    ),
+)
+def put_schedule(
+    tenant: str, cluster_id: uuid.UUID, body: SleepScheduleIn, ctx: Ctx = Depends(get_ctx)
+) -> SleepScheduleOut:
+    ctx.authorize_cluster(tenant, cluster_id, "cluster.schedule")
+    with ctx.transaction() as session:
+        cluster = clusters.get_cluster(session, tenant, cluster_id, lock=True)
+        schedule = schedules.put(
+            session,
+            ctx.container.providers,
+            cluster,
+            timezone=body.timezone,
+            windows=body.raw_windows(),
+            enabled=body.enabled,
+            subject=ctx.subject.id,
+            now=ctx.now(),
+        )
+        ctx.audit(
+            session,
+            "cluster.schedule",
+            tenant=tenant,
+            resource_type="cluster",
+            resource_id=str(cluster.id),
+            detail="расписание сна задано",
+        )
+        return SleepScheduleOut.of(schedule, ctx.now())
+
+
+@router.delete("/{cluster_id}/schedule", status_code=204, summary="Убрать расписание сна")
+def delete_schedule(tenant: str, cluster_id: uuid.UUID, ctx: Ctx = Depends(get_ctx)) -> Response:
+    ctx.authorize_cluster(tenant, cluster_id, "cluster.schedule")
+    with ctx.transaction() as session:
+        cluster = clusters.get_cluster(session, tenant, cluster_id, lock=True)
+        if schedules.remove(session, cluster.id):
+            ctx.audit(
+                session,
+                "cluster.schedule",
+                tenant=tenant,
+                resource_type="cluster",
+                resource_id=str(cluster.id),
+                detail="расписание сна убрано",
+            )
+    return Response(status_code=204)
 
 
 @router.get("/{cluster_id}/events", summary="История: события жизненного цикла")
