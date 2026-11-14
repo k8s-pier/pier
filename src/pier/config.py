@@ -1,0 +1,90 @@
+"""Настройки сервиса.
+
+Все значения читаются из переменных окружения с приставкой ``PIER_``.
+Вложенные группы отделяются двумя подчёркиваниями: ``PIER_AUTH__ISSUER``.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class AuthSettings(BaseModel):
+    """Проверка токена (K-02). Имена полей токена задаются настройками."""
+
+    issuer: str = ""
+    audience: str = "pier"
+    jwks_url: str | None = None
+    # Файл с набором ключей вместо адреса: локальная разработка и закрытые контуры.
+    jwks_file: str | None = None
+    algorithms: list[str] = Field(default_factory=lambda: ["RS256", "ES256"])
+    subject_claim: str = "sub"
+    groups_claim: str = "groups"
+    roles_claim: str = "roles"
+    tenants_claim: str = "groups"
+    leeway_seconds: int = 10
+
+    @model_validator(mode="after")
+    def _only_asymmetric(self) -> AuthSettings:
+        for alg in self.algorithms:
+            if alg.upper().startswith("HS") or alg.lower() == "none":
+                raise ValueError(f"алгоритм {alg} запрещён: подпись должна быть асимметричной")
+        return self
+
+
+class AuthzSettings(BaseModel):
+    """Запрос решения о правах (K-03)."""
+
+    mode: Literal["pdp", "roles"] = "pdp"
+    pdp_url: str | None = None
+    # Служебный токен, которым сервис подтверждает платформе свою подлинность.
+    pdp_token: str | None = None
+    timeout_seconds: float = 2.0
+    retries: int = 1
+    forward_token: bool = False
+    # Упрощённый режим: роль -> действия, допускаются "*" и "cluster.*".
+    roles: dict[str, list[str]] = Field(default_factory=dict)
+
+
+class ReconcileSettings(BaseModel):
+    """Цикл согласования (K-07). Значения начальные, уточняются по замерам на стенде."""
+
+    lease_seconds: int = 120
+    requeue_seconds: int = 10
+    provisioning_timeout_seconds: int = 30 * 60
+    configuring_timeout_seconds: int = 20 * 60
+    updating_timeout_seconds: int = 30 * 60
+    suspending_timeout_seconds: int = 15 * 60
+    resuming_timeout_seconds: int = 20 * 60
+    sweep_interval_seconds: int = 30
+    schedule_interval_seconds: int = 60
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="PIER_",
+        env_nested_delimiter="__",
+        env_file=".env",
+        extra="ignore",
+    )
+
+    database_url: str = "postgresql+psycopg://pier:pier@localhost:5432/pier"
+    broker_url: str = "redis://localhost:6379/0"
+    log_level: str = "INFO"
+
+    # Какие адаптеры провайдеров включены. "fake" не обращается к внешним системам
+    # и предназначен для разработки и тестов.
+    providers: list[str] = Field(default_factory=lambda: ["fake"])
+
+    auth: AuthSettings = Field(default_factory=AuthSettings)
+    authz: AuthzSettings = Field(default_factory=AuthzSettings)
+    reconcile: ReconcileSettings = Field(default_factory=ReconcileSettings)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
