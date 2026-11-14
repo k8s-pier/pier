@@ -8,9 +8,20 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import BigInteger, ForeignKey, Identity, Index, Integer, String, Text, text
+from sqlalchemy import (
+    BigInteger,
+    ForeignKey,
+    Identity,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from pier.db import Base, utcnow
@@ -211,6 +222,34 @@ class LifecycleEvent(Sequenced, Base):
     reason: Mapped[str] = mapped_column(String(16), default="user")
 
     __table_args__ = (Index("ix_lifecycle_events_cluster_at", "cluster_id", "at"),)
+
+
+class PriceCatalog(Base):
+    """Цены провайдера с даты начала действия. При смене цен создаётся новый каталог."""
+
+    __tablename__ = "price_catalogs"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
+    provider: Mapped[str] = mapped_column(String(32))
+    currency: Mapped[str] = mapped_column(String(3))
+    valid_from: Mapped[datetime]
+    source: Mapped[str] = mapped_column(String(16))  # billing_api | file
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    items: Mapped[list[PriceItem]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+
+    __table_args__ = (Index("ix_price_catalogs_provider_valid_from", "provider", "valid_from"),)
+
+
+class PriceItem(Base):
+    __tablename__ = "price_items"
+
+    catalog_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("price_catalogs.id", ondelete="CASCADE"), primary_key=True
+    )
+    resource: Mapped[str] = mapped_column(String(63), primary_key=True)
+    unit: Mapped[str] = mapped_column(String(16))
+    price: Mapped[Decimal] = mapped_column(Numeric(18, 6))
 
 
 # --- K-14. Аудит ---

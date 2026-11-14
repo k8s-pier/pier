@@ -64,6 +64,14 @@ class ReconcileSettings(BaseModel):
     schedule_interval_seconds: int = 60
 
 
+class CostSettings(BaseModel):
+    """Учёт стоимости (K-12)."""
+
+    # Предел, за который считается экономия от удаления по сроку жизни. Уточняется в T-19.
+    ttl_saving_cap_hours: int = 30 * 24
+    refresh_interval_seconds: int = 24 * 60 * 60
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="PIER_",
@@ -83,6 +91,7 @@ class Settings(BaseSettings):
     auth: AuthSettings = Field(default_factory=AuthSettings)
     authz: AuthzSettings = Field(default_factory=AuthzSettings)
     reconcile: ReconcileSettings = Field(default_factory=ReconcileSettings)
+    costs: CostSettings = Field(default_factory=CostSettings)
 
 
 @lru_cache

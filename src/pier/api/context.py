@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -16,11 +16,13 @@ from typing import Any
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
-from pier import audit, clusters, metrics
+from pier import audit, clusters, costs, metrics
+from pier.api.schemas import ClusterOut, MoneyOut
 from pier.auth import Subject
 from pier.authz import AccessRequest, Decision
 from pier.container import Container
 from pier.errors import AuthzUnavailable, Forbidden, NotFound, Unauthenticated
+from pier.models import Cluster
 
 
 def get_container(request: Request) -> Container:
@@ -120,6 +122,32 @@ class Ctx:
             )
         if described is None:
             raise NotFound("Кластер не найден")
+
+    # --- Представление ---
+
+    def present(self, items: Sequence[Cluster]) -> list[ClusterOut]:
+        """Кластеры для ответа вместе с оценкой стоимости по текущему каталогу цен."""
+        now = self.now()
+        hourly: dict[str, tuple[str, Any]] = {}
+        with self.transaction() as session:
+            for provider in {c.provider for c in items}:
+                catalogs = costs.ensure_catalogs(session, self.container.providers, provider, now)
+                if catalogs:
+                    hourly[provider] = (catalogs[-1].currency, costs.prices_of(catalogs[-1]))
+        result = []
+        for cluster in items:
+            estimated = None
+            if cluster.provider in hourly:
+                currency, prices = hourly[cluster.provider]
+                per_month = costs.per_hour(cluster.resources, prices) * costs.HOURS_PER_MONTH
+                estimated = MoneyOut(
+                    amount=costs.money(per_month), currency=currency, period="month"
+                )
+            result.append(ClusterOut.of(cluster, estimated))
+        return result
+
+    def present_one(self, cluster: Cluster) -> ClusterOut:
+        return self.present([cluster])[0]
 
     # --- Аудит ---
 

@@ -13,7 +13,7 @@ from typing import Any
 
 from celery import Celery
 
-from pier import clusters, scheduler
+from pier import clusters, costs, scheduler
 from pier.config import get_settings
 from pier.container import Container, build_container
 from pier.reconcile import Reconciler
@@ -33,6 +33,10 @@ celery_app.conf.update(
         "sweep-clusters": {
             "task": "pier.sweep_clusters",
             "schedule": float(_settings.reconcile.sweep_interval_seconds),
+        },
+        "refresh-prices": {
+            "task": "pier.refresh_prices",
+            "schedule": float(_settings.costs.refresh_interval_seconds),
         },
         "tick-schedules": {
             "task": "pier.tick_schedules",
@@ -75,6 +79,16 @@ def sweep_clusters() -> int:
     for cluster_id in ids:
         reconcile_cluster.delay(str(cluster_id))
     return len(ids)
+
+
+@celery_app.task(name="pier.refresh_prices")
+def refresh_prices() -> int:
+    """Обновить каталоги цен у всех включённых адаптеров."""
+    container = _container()
+    with container.sessions.begin() as session:
+        for name in container.providers.names():
+            costs.refresh_catalog(session, container.providers.get(name), container.clock())
+    return len(container.providers.names())
 
 
 @celery_app.task(name="pier.tick_schedules")
