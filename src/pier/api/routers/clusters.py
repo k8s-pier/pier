@@ -48,7 +48,7 @@ def list_clusters(
         )
     page, more = rows[:limit], len(rows) > limit
     return ClusterList(
-        items=[ClusterOut.of(c) for c in page],
+        items=ctx.present(page),
         next_cursor=encode_cursor(page[-1].created_at, page[-1].id) if more else None,
     )
 
@@ -92,14 +92,15 @@ def create_cluster(tenant: str, body: ClusterCreate, ctx: Ctx = Depends(get_ctx)
             resource_id=str(cluster.id),
         )
     ctx.container.queue.reconcile(cluster.id)
-    return ClusterOut.of(cluster)
+    return ctx.present_one(cluster)
 
 
 @router.get("/{cluster_id}", summary="Кластер")
 def get_cluster(tenant: str, cluster_id: uuid.UUID, ctx: Ctx = Depends(get_ctx)) -> ClusterOut:
     ctx.authorize_cluster(tenant, cluster_id, "cluster.read")
     with ctx.transaction() as session:
-        return ClusterOut.of(clusters.get_cluster(session, tenant, cluster_id))
+        cluster = clusters.get_cluster(session, tenant, cluster_id)
+    return ctx.present_one(cluster)
 
 
 @router.patch(
@@ -156,7 +157,7 @@ def patch_cluster(
     if scaled:
         ctx.container.queue.reconcile(cluster.id)
         response.status_code = 202
-    return ClusterOut.of(cluster)
+    return ctx.present_one(cluster)
 
 
 @router.delete("/{cluster_id}", status_code=202, summary="Удалить кластер")
@@ -173,7 +174,7 @@ def delete_cluster(tenant: str, cluster_id: uuid.UUID, ctx: Ctx = Depends(get_ct
                 resource_id=str(cluster.id),
             )
     ctx.container.queue.reconcile(cluster.id)
-    return ClusterOut.of(cluster)
+    return ctx.present_one(cluster)
 
 
 @router.post("/{cluster_id}/sleep", status_code=202, summary="Усыпить")
@@ -190,7 +191,7 @@ def sleep_cluster(tenant: str, cluster_id: uuid.UUID, ctx: Ctx = Depends(get_ctx
             resource_id=str(cluster.id),
         )
     ctx.container.queue.reconcile(cluster.id)
-    return ClusterOut.of(cluster)
+    return ctx.present_one(cluster)
 
 
 @router.post("/{cluster_id}/wake", status_code=202, summary="Разбудить")
@@ -207,7 +208,7 @@ def wake_cluster(tenant: str, cluster_id: uuid.UUID, ctx: Ctx = Depends(get_ctx)
             resource_id=str(cluster.id),
         )
     ctx.container.queue.reconcile(cluster.id)
-    return ClusterOut.of(cluster)
+    return ctx.present_one(cluster)
 
 
 @router.post("/{cluster_id}/retry", status_code=202, summary="Повторить операцию из фазы «ошибка»")
@@ -231,7 +232,7 @@ def retry_cluster(tenant: str, cluster_id: uuid.UUID, ctx: Ctx = Depends(get_ctx
             detail="повтор",
         )
     ctx.container.queue.reconcile(cluster.id)
-    return ClusterOut.of(cluster)
+    return ctx.present_one(cluster)
 
 
 @router.post(

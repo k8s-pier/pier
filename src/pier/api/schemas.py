@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from pier import quotas
+from pier import costs, quotas
 from pier.errors import InvalidRequest
 from pier.models import AuditRecord, Cluster, LifecycleEvent, Template
 from pier.resources import ResourceVector
@@ -258,14 +258,15 @@ class ClusterOut(BaseModel):
     resources: Resources
     ttl_expires_at: datetime | None
     kubeconfig_issued: bool
-    # Оценка появится вместе с учётом стоимости (K-12).
+    # Оценка стоимости работающего кластера по текущему каталогу цен.
     estimated_cost: MoneyOut | None = None
     created_by: str
     created_at: datetime
 
     @classmethod
-    def of(cls, cluster: Cluster) -> ClusterOut:
+    def of(cls, cluster: Cluster, estimated_cost: MoneyOut | None = None) -> ClusterOut:
         return cls(
+            estimated_cost=estimated_cost,
             id=cluster.id,
             tenant=cluster.tenant.external_id,
             name=cluster.name,
@@ -322,6 +323,111 @@ class LifecycleEventOut(BaseModel):
 class LifecycleEventList(BaseModel):
     items: list[LifecycleEventOut]
     next_cursor: str | None = None
+
+
+# --- Стоимость ---
+
+
+class BreakdownOut(BaseModel):
+    resource: str
+    quantity: int
+    unit_price: str
+    per_hour: str
+
+
+class CatalogOut(BaseModel):
+    provider: str
+    valid_from: datetime
+    source: str
+
+
+class CostEstimateOut(BaseModel):
+    """Денежные значения передаются строками, чтобы не терять точность."""
+
+    currency: str
+    per_hour: str
+    per_month: str
+    # Появится вместе с расписанием сна.
+    per_month_with_schedule: str | None = None
+    breakdown: list[BreakdownOut]
+    catalog: CatalogOut
+    note: str = "Оценка по каталогу цен, не является счётом"
+
+    @classmethod
+    def of(cls, estimate: costs.Estimate) -> CostEstimateOut:
+        return cls(
+            currency=estimate.currency,
+            per_hour=costs.money(estimate.per_hour),
+            per_month=costs.money(estimate.per_month),
+            breakdown=[
+                BreakdownOut(
+                    resource=line.resource,
+                    quantity=line.quantity,
+                    unit_price=costs.money(line.unit_price),
+                    per_hour=costs.money(line.per_hour),
+                )
+                for line in estimate.breakdown
+            ],
+            catalog=CatalogOut(
+                provider=estimate.catalog.provider,
+                valid_from=estimate.catalog.valid_from,
+                source=estimate.catalog.source,
+            ),
+        )
+
+
+class PeriodOut(BaseModel):
+    since: datetime = Field(serialization_alias="from")
+    until: datetime = Field(serialization_alias="to")
+
+
+class SavedOut(BaseModel):
+    by_schedule: str
+    by_manual_sleep: str
+    by_ttl: str
+
+
+class ClusterCostOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    cost: str
+    hours_running: float
+    hours_sleeping: float
+    saved: str
+
+
+class CostReportOut(BaseModel):
+    tenant: str
+    period: PeriodOut
+    currency: str
+    total: str
+    saved: SavedOut
+    clusters: list[ClusterCostOut]
+
+    @classmethod
+    def of(cls, tenant: str, report: costs.Report) -> CostReportOut:
+        return cls(
+            tenant=tenant,
+            period=PeriodOut(since=report.since, until=report.until),
+            currency=report.currency,
+            total=costs.money(report.total),
+            saved=SavedOut(
+                by_schedule=costs.money(report.saved("schedule")),
+                by_manual_sleep=costs.money(report.saved("sleep")),
+                by_ttl=costs.money(report.saved("ttl")),
+            ),
+            clusters=[
+                ClusterCostOut(
+                    id=line.cluster_id,
+                    name=line.name,
+                    cost=costs.money(line.cost),
+                    hours_running=round(float(line.hours_running), 2),
+                    hours_sleeping=round(float(line.hours_sleeping), 2),
+                    saved=costs.money(line.saved),
+                )
+                for line in report.clusters
+            ],
+        )
 
 
 # --- Аудит ---

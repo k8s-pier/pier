@@ -162,6 +162,34 @@
         "title": "AuditResource",
         "type": "object"
       },
+      "BreakdownOut": {
+        "properties": {
+          "per_hour": {
+            "title": "Per Hour",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "resource": {
+            "title": "Resource",
+            "type": "string"
+          },
+          "unit_price": {
+            "title": "Unit Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource",
+          "quantity",
+          "unit_price",
+          "per_hour"
+        ],
+        "title": "BreakdownOut",
+        "type": "object"
+      },
       "CapabilitiesOut": {
         "properties": {
           "capacity_check": {
@@ -203,6 +231,69 @@
           "price_source"
         ],
         "title": "CapabilitiesOut",
+        "type": "object"
+      },
+      "CatalogOut": {
+        "properties": {
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "valid_from": {
+            "format": "date-time",
+            "title": "Valid From",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "valid_from",
+          "source"
+        ],
+        "title": "CatalogOut",
+        "type": "object"
+      },
+      "ClusterCostOut": {
+        "properties": {
+          "cost": {
+            "title": "Cost",
+            "type": "string"
+          },
+          "hours_running": {
+            "title": "Hours Running",
+            "type": "number"
+          },
+          "hours_sleeping": {
+            "title": "Hours Sleeping",
+            "type": "number"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "saved": {
+            "title": "Saved",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "cost",
+          "hours_running",
+          "hours_sleeping",
+          "saved"
+        ],
+        "title": "ClusterCostOut",
         "type": "object"
       },
       "ClusterCreate": {
@@ -469,6 +560,97 @@
           "disk_gb"
         ],
         "title": "ControlPlaneOut",
+        "type": "object"
+      },
+      "CostEstimateOut": {
+        "description": "Денежные значения передаются строками, чтобы не терять точность.",
+        "properties": {
+          "breakdown": {
+            "items": {
+              "$ref": "#/components/schemas/BreakdownOut"
+            },
+            "title": "Breakdown",
+            "type": "array"
+          },
+          "catalog": {
+            "$ref": "#/components/schemas/CatalogOut"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "note": {
+            "default": "Оценка по каталогу цен, не является счётом",
+            "title": "Note",
+            "type": "string"
+          },
+          "per_hour": {
+            "title": "Per Hour",
+            "type": "string"
+          },
+          "per_month": {
+            "title": "Per Month",
+            "type": "string"
+          },
+          "per_month_with_schedule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Month With Schedule"
+          }
+        },
+        "required": [
+          "currency",
+          "per_hour",
+          "per_month",
+          "breakdown",
+          "catalog"
+        ],
+        "title": "CostEstimateOut",
+        "type": "object"
+      },
+      "CostReportOut": {
+        "properties": {
+          "clusters": {
+            "items": {
+              "$ref": "#/components/schemas/ClusterCostOut"
+            },
+            "title": "Clusters",
+            "type": "array"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "period": {
+            "$ref": "#/components/schemas/PeriodOut"
+          },
+          "saved": {
+            "$ref": "#/components/schemas/SavedOut"
+          },
+          "tenant": {
+            "title": "Tenant",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenant",
+          "period",
+          "currency",
+          "total",
+          "saved",
+          "clusters"
+        ],
+        "title": "CostReportOut",
         "type": "object"
       },
       "FlavorOut": {
@@ -775,6 +957,26 @@
         "title": "NodePoolScale",
         "type": "object"
       },
+      "PeriodOut": {
+        "properties": {
+          "from": {
+            "format": "date-time",
+            "title": "From",
+            "type": "string"
+          },
+          "to": {
+            "format": "date-time",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "title": "PeriodOut",
+        "type": "object"
+      },
       "Problem": {
         "additionalProperties": true,
         "description": "Ошибка в формате Problem Details (RFC 9457).",
@@ -1009,6 +1211,29 @@
           }
         },
         "title": "Resources",
+        "type": "object"
+      },
+      "SavedOut": {
+        "properties": {
+          "by_manual_sleep": {
+            "title": "By Manual Sleep",
+            "type": "string"
+          },
+          "by_schedule": {
+            "title": "By Schedule",
+            "type": "string"
+          },
+          "by_ttl": {
+            "title": "By Ttl",
+            "type": "string"
+          }
+        },
+        "required": [
+          "by_schedule",
+          "by_manual_sleep",
+          "by_ttl"
+        ],
+        "title": "SavedOut",
         "type": "object"
       },
       "TemplateDefaults": {
@@ -3319,6 +3544,236 @@
         "summary": "Разбудить",
         "tags": [
           "Кластеры"
+        ]
+      }
+    },
+    "/api/v1/tenants/{tenant}/cost-estimates": {
+      "post": {
+        "description": "Запрос того же вида, что запрос на создание кластера. Кластер не создаётся.",
+        "operationId": "estimate_cost_api_v1_tenants__tenant__cost_estimates_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "title": "Tenant",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClusterCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostEstimateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Оценка стоимости кластера до создания",
+        "tags": [
+          "Стоимость"
+        ]
+      }
+    },
+    "/api/v1/tenants/{tenant}/costs": {
+      "get": {
+        "description": "Период задаётся параметрами from (включительно) и to (не включая). Дата без времени означает начало суток в UTC. По умолчанию текущий календарный месяц.",
+        "operationId": "cost_report_api_v1_tenants__tenant__costs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tenant",
+            "required": true,
+            "schema": {
+              "title": "Tenant",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostReportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Отчёт по тенанту: стоимость по кластерам и экономия",
+        "tags": [
+          "Стоимость"
         ]
       }
     },

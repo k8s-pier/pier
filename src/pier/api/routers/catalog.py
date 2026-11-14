@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import asdict
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
 
-from pier import audit, quotas, templates
+from pier import audit, clusters, costs, quotas, templates
 from pier.api.context import Ctx, get_ctx
 from pier.api.schemas import (
     ActionOut,
     AuditList,
     AuditOut,
     CapabilitiesOut,
+    ClusterCreate,
+    CostEstimateOut,
+    CostReportOut,
     FlavorOut,
     MeOut,
     ProviderOptionsOut,
@@ -29,7 +32,7 @@ from pier.api.schemas import (
     decode_seq_cursor,
 )
 from pier.authz import ACTIONS
-from pier.errors import NotFound
+from pier.errors import InvalidRequest, NotFound
 
 router = APIRouter(prefix="/api/v1")
 
@@ -208,6 +211,78 @@ def set_quota(tenant: str, body: QuotaIn, ctx: Ctx = Depends(get_ctx)) -> QuotaO
             outcome="succeeded",
         )
         return QuotaOut.of(tenant, quotas.usage(session, record.id))
+
+
+# --- Стоимость ---
+
+
+@router.post(
+    "/tenants/{tenant}/cost-estimates",
+    tags=["Стоимость"],
+    summary="Оценка стоимости кластера до создания",
+    description="Запрос того же вида, что запрос на создание кластера. Кластер не создаётся.",
+)
+def estimate_cost(tenant: str, body: ClusterCreate, ctx: Ctx = Depends(get_ctx)) -> CostEstimateOut:
+    ctx.authorize("cost.read", tenant=tenant, resource_id=tenant)
+    with ctx.transaction() as session:
+        template = templates.get_template(session, body.template_id)
+        pools = (
+            [clusters.PoolRequest(p.name, p.count, p.flavor, p.disk_gb) for p in body.node_pools]
+            if body.node_pools is not None
+            else None
+        )
+        draft = clusters.prepare(
+            ctx.container.providers, template, name=body.name, pools=pools, ttl=body.ttl
+        )
+        catalogs = costs.ensure_catalogs(
+            session, ctx.container.providers, template.provider, ctx.now()
+        )
+        return CostEstimateOut.of(costs.estimate(draft.resources, catalogs[-1]))
+
+
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+@router.get(
+    "/tenants/{tenant}/costs",
+    tags=["Стоимость"],
+    summary="Отчёт по тенанту: стоимость по кластерам и экономия",
+    description=(
+        "Период задаётся параметрами from (включительно) и to (не включая). Дата без "
+        "времени означает начало суток в UTC. По умолчанию текущий календарный месяц."
+    ),
+)
+def cost_report(
+    tenant: str,
+    ctx: Ctx = Depends(get_ctx),
+    since: Annotated[datetime | None, Query(alias="from")] = None,
+    until: Annotated[datetime | None, Query(alias="to")] = None,
+) -> CostReportOut:
+    ctx.authorize("cost.read", tenant=tenant, resource_id=tenant)
+    now = ctx.now()
+    start = _utc(since) if since else now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    end = _utc(until) if until else now
+    if end <= start:
+        raise InvalidRequest("Конец периода должен быть позже начала")
+    with ctx.transaction() as session:
+        record = quotas.find_tenant(session, tenant)
+        report = (
+            costs.tenant_report(
+                session,
+                ctx.container.providers,
+                record.id if record else None,
+                start,
+                # Будущее ещё не наступило: считать его нельзя.
+                min(end, now),
+                now=now,
+                ttl_saving_cap=timedelta(hours=ctx.container.settings.costs.ttl_saving_cap_hours),
+            )
+            if min(end, now) > start
+            else costs.Report(since=start, until=end, currency="RUB")
+        )
+        report.until = end
+        return CostReportOut.of(tenant, report)
 
 
 # --- Аудит ---
