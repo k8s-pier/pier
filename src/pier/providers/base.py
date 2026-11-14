@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
@@ -198,6 +198,24 @@ class ProviderAdapter(Protocol):
 
     # Доступ
     def get_kubeconfig(self, ref: ClusterRef) -> str: ...
+
+
+def conditional_price_catalog(provider: str) -> PriceCatalog:
+    """Условные цены для адаптеров без настоящего облака: разработка, тесты, демонстрация."""
+    return PriceCatalog(
+        provider=provider,
+        currency="RUB",
+        valid_from=datetime(2026, 1, 1, tzinfo=UTC),
+        source="file",
+        items=(
+            PriceItem("vcpu", "hour", Decimal("0.90")),
+            PriceItem("ram_gb", "hour", Decimal("0.24")),
+            PriceItem("disk_gb", "hour", Decimal("0.01")),
+            PriceItem("load_balancers", "hour", Decimal("1.50")),
+            PriceItem("public_ips", "hour", Decimal("0.25")),
+            PriceItem("clusters", "hour", Decimal("0")),
+        ),
+    )
 
 
 def resources_from_flavors(spec: ClusterSpec, options: ProviderOptions) -> ResourceVector:

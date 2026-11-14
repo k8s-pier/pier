@@ -64,6 +64,18 @@ class ReconcileSettings(BaseModel):
     schedule_interval_seconds: int = 60
 
 
+class CapiSettings(BaseModel):
+    """Доступ к MGMT-кластеру для адаптеров, работающих через Cluster API."""
+
+    # Файл kubeconfig MGMT-кластера. Пусто: учётные данные пода (сервис внутри кластера).
+    kubeconfig: str | None = None
+    context: str | None = None
+    # Приставка пространств имён тенантов в MGMT-кластере.
+    namespace_prefix: str = "pier-"
+    # Версии Kubernetes адаптера Docker: для них должны быть образы kindest/node.
+    docker_k8s_versions: list[str] = Field(default_factory=lambda: ["1.35.8"])
+
+
 class CostSettings(BaseModel):
     """Учёт стоимости (K-12)."""
 
@@ -84,14 +96,15 @@ class Settings(BaseSettings):
     broker_url: str = "redis://localhost:6379/0"
     log_level: str = "INFO"
 
-    # Какие адаптеры провайдеров включены. "fake" не обращается к внешним системам
-    # и предназначен для разработки и тестов.
+    # Какие адаптеры провайдеров включены: "fake" (без внешних систем, для разработки
+    # и тестов), "docker" (Cluster API и CAPD, нужен MGMT-кластер).
     providers: list[str] = Field(default_factory=lambda: ["fake"])
 
     auth: AuthSettings = Field(default_factory=AuthSettings)
     authz: AuthzSettings = Field(default_factory=AuthzSettings)
     reconcile: ReconcileSettings = Field(default_factory=ReconcileSettings)
     costs: CostSettings = Field(default_factory=CostSettings)
+    capi: CapiSettings = Field(default_factory=CapiSettings)
 
 
 @lru_cache

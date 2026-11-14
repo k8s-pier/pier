@@ -66,6 +66,6 @@ def build_container(settings: Settings) -> Container:
         sessions=make_session_factory(make_engine(settings.database_url)),
         verifier=build_verifier(settings.auth),
         authorizer=build_authorizer(settings.authz),
-        providers=build_registry(settings.providers),
+        providers=build_registry(settings.providers, settings.capi),
         queue=CeleryQueue(),
     )

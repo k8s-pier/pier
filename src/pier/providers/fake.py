@@ -12,8 +12,6 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
-from decimal import Decimal
 
 from pier.providers.base import (
     Capabilities,
@@ -26,8 +24,8 @@ from pier.providers.base import (
     NodePoolStatus,
     PermanentError,
     PriceCatalog,
-    PriceItem,
     ProviderOptions,
+    conditional_price_catalog,
     resources_from_flavors,
 )
 from pier.resources import ResourceVector
@@ -131,20 +129,7 @@ class FakeAdapter:
         return None
 
     def get_price_catalog(self) -> PriceCatalog:
-        return PriceCatalog(
-            provider=self.name,
-            currency="RUB",
-            valid_from=datetime(2026, 1, 1, tzinfo=UTC),
-            source="file",
-            items=(
-                PriceItem("vcpu", "hour", Decimal("0.90")),
-                PriceItem("ram_gb", "hour", Decimal("0.24")),
-                PriceItem("disk_gb", "hour", Decimal("0.01")),
-                PriceItem("load_balancers", "hour", Decimal("1.50")),
-                PriceItem("public_ips", "hour", Decimal("0.25")),
-                PriceItem("clusters", "hour", Decimal("0")),
-            ),
-        )
+        return conditional_price_catalog(self.name)
 
     # --- Жизненный цикл ---
 
