@@ -1,0 +1,87 @@
+"""Исполнители фоновых задач и планировщик (Celery).
+
+Задачи идемпотентны: очередь гарантирует выполнение хотя бы один раз, но не ровно один.
+Каждая задача сначала смотрит на текущее состояние и делает только то, чего не хватает.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from functools import lru_cache
+from typing import Any
+
+from celery import Celery
+
+from pier import clusters, scheduler
+from pier.config import get_settings
+from pier.container import Container, build_container
+from pier.reconcile import Reconciler
+
+log = logging.getLogger(__name__)
+
+_settings = get_settings()
+
+celery_app = Celery("pier", broker=_settings.broker_url)
+celery_app.conf.update(
+    task_ignore_result=True,
+    task_acks_late=True,
+    worker_prefetch_multiplier=1,
+    broker_connection_retry_on_startup=True,
+    timezone="UTC",
+    beat_schedule={
+        "sweep-clusters": {
+            "task": "pier.sweep_clusters",
+            "schedule": float(_settings.reconcile.sweep_interval_seconds),
+        },
+        "tick-schedules": {
+            "task": "pier.tick_schedules",
+            "schedule": float(_settings.reconcile.schedule_interval_seconds),
+        },
+    },
+)
+
+
+@lru_cache
+def _container() -> Container:
+    return build_container(get_settings())
+
+
+@lru_cache
+def _reconciler() -> Reconciler:
+    container = _container()
+    return Reconciler(container.sessions, container.providers, container.settings.reconcile)
+
+
+@celery_app.task(name="pier.reconcile_cluster", bind=True)
+def reconcile_cluster(self: Any, cluster_id: str) -> None:
+    """Один шаг цикла согласования для кластера."""
+    result = _reconciler().reconcile(uuid.UUID(cluster_id))
+    if result.worked and result.requeue:
+        self.apply_async(
+            args=[cluster_id], countdown=_container().settings.reconcile.requeue_seconds
+        )
+
+
+@celery_app.task(name="pier.sweep_clusters")
+def sweep_clusters() -> int:
+    """Поставить задачи для кластеров, над которыми есть работа.
+
+    Страхует постановку по событию: если задача потерялась, кластер всё равно будет
+    обработан.
+    """
+    with _container().sessions() as session:
+        ids = clusters.ids_needing_work(session)
+    for cluster_id in ids:
+        reconcile_cluster.delay(str(cluster_id))
+    return len(ids)
+
+
+@celery_app.task(name="pier.tick_schedules")
+def tick_schedules() -> int:
+    """Проверить сроки жизни кластеров."""
+    container = _container()
+    expired = scheduler.expire_clusters(container.sessions, container.clock())
+    for cluster_id in expired:
+        reconcile_cluster.delay(str(cluster_id))
+    return len(expired)
