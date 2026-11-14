@@ -9,7 +9,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
 
-from pier import audit, clusters, costs, quotas, templates
+from pier import audit, clusters, costs, quotas, schedules, templates
 from pier.api.context import Ctx, get_ctx
 from pier.api.schemas import (
     ActionOut,
@@ -237,7 +237,15 @@ def estimate_cost(tenant: str, body: ClusterCreate, ctx: Ctx = Depends(get_ctx))
         catalogs = costs.ensure_catalogs(
             session, ctx.container.providers, template.provider, ctx.now()
         )
-        return CostEstimateOut.of(costs.estimate(draft.resources, catalogs[-1]))
+        share = None
+        if body.sleep_schedule is not None:
+            schedules.check_provider(ctx.container.providers, template.provider)
+            share = schedules.sleeping_share(
+                schedules.validate(body.sleep_schedule.timezone, body.sleep_schedule.raw_windows())
+            )
+        return CostEstimateOut.of(
+            costs.estimate(draft.resources, catalogs[-1], sleeping_share=share)
+        )
 
 
 def _utc(value: datetime) -> datetime:

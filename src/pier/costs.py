@@ -20,6 +20,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pier.events import billable
 from pier.models import Cluster, LifecycleEvent, PriceCatalog, PriceItem
 from pier.providers import ProviderRegistry
 from pier.providers.base import ProviderAdapter
@@ -143,10 +144,18 @@ class Estimate:
     per_month: Decimal
     breakdown: list[BreakdownLine]
     catalog: PriceCatalog
+    # В месяц с учётом расписания сна, если оно задано.
+    per_month_with_schedule: Decimal | None = None
 
 
-def estimate(resources: ResourceVector, catalog: PriceCatalog) -> Estimate:
-    """Оценка стоимости работающего кластера с такими ресурсами."""
+def estimate(
+    resources: ResourceVector, catalog: PriceCatalog, *, sleeping_share: Decimal | None = None
+) -> Estimate:
+    """Оценка стоимости работающего кластера с такими ресурсами.
+
+    ``sleeping_share`` это доля времени, которую кластер спит по расписанию. Во сне
+    оплачивается только то, что не останавливается (диски, адреса).
+    """
     prices = prices_of(catalog)
     data = resources.as_dict()
     lines = [
@@ -160,12 +169,17 @@ def estimate(resources: ResourceVector, catalog: PriceCatalog) -> Estimate:
         if data[unit] > 0
     ]
     hourly = sum((line.per_hour for line in lines), ZERO)
+    with_schedule: Decimal | None = None
+    if sleeping_share is not None:
+        asleep = per_hour(billable(resources, sleeping=True)["running"], prices)
+        with_schedule = (hourly * (1 - sleeping_share) + asleep * sleeping_share) * HOURS_PER_MONTH
     return Estimate(
         currency=catalog.currency,
         per_hour=hourly,
         per_month=hourly * HOURS_PER_MONTH,
         breakdown=lines,
         catalog=catalog,
+        per_month_with_schedule=with_schedule,
     )
 
 

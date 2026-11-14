@@ -93,9 +93,11 @@ def refresh_prices() -> int:
 
 @celery_app.task(name="pier.tick_schedules")
 def tick_schedules() -> int:
-    """Проверить сроки жизни кластеров."""
+    """Проверить сроки жизни кластеров и границы окон сна."""
     container = _container()
-    expired = scheduler.expire_clusters(container.sessions, container.clock())
-    for cluster_id in expired:
+    now = container.clock()
+    changed = scheduler.expire_clusters(container.sessions, now)
+    changed += scheduler.apply_sleep_schedules(container.sessions, container.providers, now)
+    for cluster_id in changed:
         reconcile_cluster.delay(str(cluster_id))
-    return len(expired)
+    return len(changed)
