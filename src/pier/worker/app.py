@@ -13,7 +13,7 @@ from typing import Any
 
 from celery import Celery
 
-from pier import clusters, costs, scheduler
+from pier import clusters, costs, delivery, scheduler
 from pier.config import get_settings
 from pier.container import Container, build_container
 from pier.reconcile import Reconciler
@@ -38,6 +38,10 @@ celery_app.conf.update(
             "task": "pier.refresh_prices",
             "schedule": float(_settings.costs.refresh_interval_seconds),
         },
+        "deliver-events": {
+            "task": "pier.deliver_events",
+            "schedule": float(_settings.events.deliver_interval_seconds),
+        },
         "tick-schedules": {
             "task": "pier.tick_schedules",
             "schedule": float(_settings.reconcile.schedule_interval_seconds),
@@ -49,6 +53,11 @@ celery_app.conf.update(
 @lru_cache
 def _container() -> Container:
     return build_container(get_settings())
+
+
+@lru_cache
+def _sender() -> delivery.HttpSender:
+    return delivery.HttpSender(get_settings().events.timeout_seconds)
 
 
 @lru_cache
@@ -101,3 +110,13 @@ def tick_schedules() -> int:
     for cluster_id in changed:
         reconcile_cluster.delay(str(cluster_id))
     return len(changed)
+
+
+@celery_app.task(name="pier.deliver_events")
+def deliver_events() -> int:
+    """Отправить платформе события, срок очередной попытки которых наступил."""
+    container = _container()
+    result = delivery.deliver_pending(
+        container.sessions, container.settings.events, _sender(), container.clock()
+    )
+    return result.delivered

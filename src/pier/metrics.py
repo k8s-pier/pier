@@ -42,6 +42,12 @@ PROVIDER_ERRORS = Counter(
     ["provider", "kind"],
     registry=REGISTRY,
 )
+EVENTS_DELIVERED = Counter(
+    "pier_events_delivery_attempts_total",
+    "Попытки доставки событий платформе",
+    ["result"],
+    registry=REGISTRY,
+)
 CLUSTERS_BY_PHASE = Gauge(
     "pier_clusters",
     "Число кластеров по фазам",

@@ -84,6 +84,24 @@ class CostSettings(BaseModel):
     refresh_interval_seconds: int = 24 * 60 * 60
 
 
+class EventSettings(BaseModel):
+    """Доставка событий платформе (K-15)."""
+
+    # Адрес приёмника. Пусто: события копятся и не отправляются.
+    webhook_url: str | None = None
+    # Общий секрет подписи в виде whsec_<base64>, от 24 до 64 байт.
+    webhook_secret: str | None = None
+    timeout_seconds: float = 15.0
+    deliver_interval_seconds: int = 10
+    batch_size: int = 50
+    # Задержки между попытками. После последней задержка не растёт.
+    retry_delays_seconds: list[int] = Field(
+        default_factory=lambda: [5, 5 * 60, 30 * 60, 2 * 3600, 5 * 3600, 10 * 3600]
+    )
+    # Сколько событие пытаются доставить. Потом оно помечается недоставленным.
+    max_age_hours: int = 24
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="PIER_",
@@ -105,6 +123,7 @@ class Settings(BaseSettings):
     reconcile: ReconcileSettings = Field(default_factory=ReconcileSettings)
     costs: CostSettings = Field(default_factory=CostSettings)
     capi: CapiSettings = Field(default_factory=CapiSettings)
+    events: EventSettings = Field(default_factory=EventSettings)
 
 
 @lru_cache
