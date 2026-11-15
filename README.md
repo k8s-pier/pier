@@ -121,3 +121,22 @@ openapi/          файл спецификации API, проверяется 
 - резервные копии через Velero;
 - расписание сна;
 - доставка событий платформе.
+
+## Выпуск и развёртывание
+
+Выпуск делается тегом версии, совпадающей с версией в `pyproject.toml`:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+Сценарий `.github/workflows/release.yml` собирает образ `ghcr.io/k8s-pier/pier:<версия>` и создаёт выпуск с файлом OpenAPI и Helm-чартом.
+
+Чарт лежит в `deploy/chart/pier`. Он ставит сервер API, исполнителей, планировщик и задачу миграций. PostgreSQL и Redis должны уже быть, их адреса передаются секретом:
+
+```sh
+kubectl create secret generic pier   --from-literal=PIER_DATABASE_URL=postgresql+psycopg://...   --from-literal=PIER_BROKER_URL=redis://...
+helm install pier deploy/chart/pier --set env.PIER_AUTH__ISSUER=... --set env.PIER_AUTH__JWKS_URL=... --set env.PIER_AUTHZ__PDP_URL=...
+```
+
+Остальные настройки в `deploy/chart/pier/values.yaml`. Чарт проверяется в CI (`helm lint`, `helm template`), установка в кластер пока не проверялась.

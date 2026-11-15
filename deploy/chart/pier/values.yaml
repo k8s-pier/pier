@@ -1,0 +1,67 @@
+# Настройки развёртывания сервиса Pier.
+#
+# Чарт ставит только сам сервис. PostgreSQL и Redis должны уже существовать: их адреса
+# с паролями лежат в секрете (existingSecret). MGMT-кластером обычно служит кластер, в
+# который ставится чарт: сервис обращается к Cluster API с правами своей учётной записи.
+
+image:
+  repository: ghcr.io/k8s-pier/pier
+  # Пусто: версия чарта.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Секрет с ключами PIER_DATABASE_URL и PIER_BROKER_URL, а также, если нужны,
+# PIER_AUTHZ__PDP_TOKEN и PIER_EVENTS__WEBHOOK_SECRET. Создаётся отдельно от чарта.
+existingSecret: pier
+
+# Настройки без секретов: переменные окружения сервиса (src/pier/config.py).
+env:
+  PIER_LOG_LEVEL: INFO
+  # Адаптеры провайдеров. fake не обращается к внешним системам.
+  PIER_PROVIDERS: '["fake"]'
+  PIER_AUTH__ISSUER: ""
+  PIER_AUTH__AUDIENCE: pier
+  PIER_AUTH__JWKS_URL: ""
+  PIER_AUTHZ__MODE: pdp
+  PIER_AUTHZ__PDP_URL: ""
+
+api:
+  replicas: 2
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+
+worker:
+  replicas: 2
+  concurrency: 4
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 768Mi }
+
+# Планировщик всегда в одном экземпляре: второй дублировал бы периодические задачи.
+beat:
+  resources:
+    requests: { cpu: 20m, memory: 128Mi }
+    limits: { memory: 256Mi }
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  host: pier.example.com
+  annotations: {}
+  tls: []
+
+# Права в MGMT-кластере для работы с Cluster API. Отключить, если MGMT-кластер другой
+# и доступ к нему задан файлом kubeconfig (PIER_CAPI__KUBECONFIG).
+rbac:
+  create: true
+
+serviceAccount:
+  create: true
+  name: ""

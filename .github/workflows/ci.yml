@@ -96,3 +96,13 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  chart:
+    name: Helm-чарт
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: helm lint deploy/chart/pier
+      - run: helm template pier deploy/chart/pier --set ingress.enabled=true > /dev/null

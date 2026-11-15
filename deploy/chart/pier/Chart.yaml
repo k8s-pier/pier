@@ -1,0 +1,8 @@
+apiVersion: v2
+name: pier
+description: Сервис создания Kubernetes-кластеров Pier (сервер API, исполнитель, планировщик)
+type: application
+# Версии подставляет сценарий выпуска по тегу.
+version: 0.0.0
+appVersion: "0.0.0"
+home: https://github.com/k8s-pier/pier
