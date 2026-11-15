@@ -233,6 +233,66 @@ class SleepSchedule(Base):
     checked_until: Mapped[datetime]
 
 
+# --- K-11. Резервные копии ---
+
+
+class BackupPolicy(Base):
+    __tablename__ = "backup_policies"
+
+    cluster_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("clusters.id", ondelete="CASCADE"), primary_key=True
+    )
+    schedule: Mapped[str] = mapped_column(String(64))  # cron, время в UTC
+    retention_days: Mapped[int] = mapped_column(Integer)
+    volume_mode: Mapped[str] = mapped_column(String(16), default="none")  # none|csi|files
+    verify_enabled: Mapped[bool] = mapped_column(default=False)
+    backup_before_delete: Mapped[bool] = mapped_column(default=False)
+    set_by: Mapped[str] = mapped_column(String(255))
+    set_at: Mapped[datetime]
+    # Когда расписание задано в кластере. Пусто: ещё не задано.
+    applied_at: Mapped[datetime | None]
+
+
+class Backup(Base):
+    """Копия объектов кластера. Имя копии у исполнителя совпадает с ``id``."""
+
+    __tablename__ = "backups"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
+    cluster_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("clusters.id"))
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id"))
+    origin: Mapped[str] = mapped_column(String(16))  # manual|schedule|pre_delete
+    # pending|in_progress|completed|partially_failed|failed|deleting|deleted
+    status: Mapped[str] = mapped_column(String(20))
+    # Описание кластера на момент копии: по нему создаётся новый при восстановлении.
+    cluster_snapshot: Mapped[dict[str, Any]]
+    includes_volumes: Mapped[bool] = mapped_column(default=False)
+    expires_at: Mapped[datetime]
+    error: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+
+    __table_args__ = (Index("ix_backups_cluster_created", "cluster_id", "created_at"),)
+
+
+class Restore(Base):
+    __tablename__ = "restores"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
+    backup_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("backups.id"))
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id"))
+    target_cluster_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("clusters.id"))
+    target: Mapped[str] = mapped_column(String(16))  # new|existing
+    status: Mapped[str] = mapped_column(String(16))  # pending|in_progress|completed|failed
+    error: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+
+
 # --- K-12. Учёт стоимости ---
 
 

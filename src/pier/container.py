@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from pier.auth import TokenVerifier, build_verifier
 from pier.authz import Authorizer, build_authorizer
+from pier.backups import BackupEngine, FakeBackupEngine, build_engine
 from pier.config import Settings
 from pier.db import make_engine, make_session_factory, utcnow
 from pier.providers import ProviderRegistry, build_registry
@@ -58,6 +59,7 @@ class Container:
     providers: ProviderRegistry
     queue: TaskQueue
     clock: Callable[[], datetime] = utcnow
+    backups: BackupEngine = field(default_factory=FakeBackupEngine)
 
 
 def build_container(settings: Settings) -> Container:
@@ -68,4 +70,5 @@ def build_container(settings: Settings) -> Container:
         authorizer=build_authorizer(settings.authz),
         providers=build_registry(settings.providers, settings.capi),
         queue=CeleryQueue(),
+        backups=build_engine(settings.backups.engine),
     )
