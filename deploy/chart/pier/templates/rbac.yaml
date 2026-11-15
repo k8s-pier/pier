@@ -1,0 +1,50 @@
+{{- if .Values.serviceAccount.create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "pier.serviceAccount" . }}
+  labels: {{- include "pier.labels" . | nindent 4 }}
+{{- end }}
+{{- if .Values.rbac.create }}
+---
+# Сервис создаёт пространство имён на тенант и объекты Cluster API в нём, читает
+# kubeconfig кластера из секрета. Имена пространств заранее неизвестны, поэтому роль
+# действует на весь MGMT-кластер.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "pier.name" . }}-{{ .Release.Namespace }}
+  labels: {{- include "pier.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "create", "patch"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups:
+      - cluster.x-k8s.io
+      - controlplane.cluster.x-k8s.io
+      - bootstrap.cluster.x-k8s.io
+      - infrastructure.cluster.x-k8s.io
+      - addons.cluster.x-k8s.io
+    resources: ["*"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "pier.name" . }}-{{ .Release.Namespace }}
+  labels: {{- include "pier.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "pier.name" . }}-{{ .Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "pier.serviceAccount" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
