@@ -8,15 +8,16 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from pier import audit, clusters, schedules
-from pier.models import Cluster, SleepSchedule
+from pier import audit, clusters, events, quotas, schedules
+from pier.models import Cluster, Quota, SleepSchedule, Tenant
 from pier.phases import Phase
 from pier.providers import ProviderRegistry
+from pier.resources import RESOURCE_FIELDS
 
 
 def expire_clusters(sessions: sessionmaker[Session], now: datetime) -> list[uuid.UUID]:
@@ -140,3 +141,73 @@ def _apply_boundary(
         },
     )
     return True
+
+
+# --- Предупреждения для платформы ---
+
+
+def warn_expiring(sessions: sessionmaker[Session], now: datetime, lead: timedelta) -> int:
+    """Отправить ``cluster.expiring`` для кластеров, срок жизни которых скоро истечёт.
+
+    Один раз на срок: после смены срока предупреждение отправляется заново.
+    """
+    with sessions.begin() as session:
+        found = clusters.expiring(session, now, lead)
+        for cluster in found:
+            assert cluster.ttl_expires_at is not None  # noqa: S101  условие запроса
+            events.emit(
+                session,
+                tenant=cluster.tenant.external_id,
+                event_type="cluster.expiring",
+                data={
+                    "cluster_id": str(cluster.id),
+                    "name": cluster.name,
+                    "phase": cluster.phase,
+                    "expires_at": cluster.ttl_expires_at.strftime(_STAMP),
+                },
+                at=now,
+            )
+            cluster.ttl_warned_at = now
+        return len(found)
+
+
+def warn_quota(sessions: sessionmaker[Session], now: datetime, share: float) -> int:
+    """Отправить ``quota.almost_exhausted``, когда занятая доля квоты достигла порога.
+
+    Один раз на переход через порог: отметка снимается, когда занятое опускается ниже.
+    Занятым считается подтверждённое и забронированное.
+    """
+    sent = 0
+    with sessions() as session:
+        tenant_ids = list(session.scalars(select(Quota.tenant_id)))
+    for tenant_id in tenant_ids:
+        with sessions.begin() as session:
+            quota = session.scalar(
+                select(Quota).where(Quota.tenant_id == tenant_id).with_for_update(skip_locked=True)
+            )
+            if quota is None:
+                continue
+            usage = quotas.usage(session, tenant_id)
+            limit = usage.limit.as_dict()
+            used = (usage.committed + usage.reserved).as_dict()
+            tight = {
+                unit: {"used": used[unit], "limit": limit[unit]}
+                for unit in RESOURCE_FIELDS
+                if limit[unit] > 0 and used[unit] >= share * limit[unit]
+            }
+            if not tight:
+                quota.warned_at = None
+            elif quota.warned_at is None:
+                tenant = session.get(Tenant, tenant_id)
+                if tenant is None:
+                    continue
+                events.emit(
+                    session,
+                    tenant=tenant.external_id,
+                    event_type="quota.almost_exhausted",
+                    data={"threshold": share, "resources": tight},
+                    at=now,
+                )
+                quota.warned_at = now
+                sent += 1
+    return sent

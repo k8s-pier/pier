@@ -100,6 +100,10 @@ class EventSettings(BaseModel):
     )
     # Сколько событие пытаются доставить. Потом оно помечается недоставленным.
     max_age_hours: int = 24
+    # За сколько до удаления по сроку жизни отправить cluster.expiring.
+    expiring_lead_hours: int = 24
+    # Доля квоты, после которой отправляется quota.almost_exhausted.
+    quota_warning_share: float = Field(default=0.9, gt=0, le=1)
 
 
 class Settings(BaseSettings):

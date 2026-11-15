@@ -443,6 +443,7 @@ def set_ttl(
     cluster.ttl_expires_at = now + ttl if ttl else None
     cluster.ttl_set_by = subject if ttl else None
     cluster.ttl_set_at = now if ttl else None
+    cluster.ttl_warned_at = None
 
 
 def mark_kubeconfig_issued(session: Session, cluster_id: uuid.UUID, now: datetime) -> bool:
@@ -487,6 +488,23 @@ def expired(session: Session, now: datetime) -> Sequence[Cluster]:
     ).all()
 
 
+def expiring(session: Session, now: datetime, lead: timedelta) -> Sequence[Cluster]:
+    """Кластеры, до удаления которых по сроку жизни осталось не больше ``lead`` и о
+    которых платформу ещё не предупреждали."""
+    return session.scalars(
+        select(Cluster)
+        .where(
+            Cluster.ttl_expires_at.is_not(None),
+            Cluster.ttl_expires_at > now,
+            Cluster.ttl_expires_at <= now + lead,
+            Cluster.ttl_warned_at.is_(None),
+            Cluster.desired_state != DesiredState.DELETED,
+            Cluster.phase.notin_([Phase.FAILED, Phase.DELETED]),
+        )
+        .with_for_update(of=Cluster, skip_locked=True)
+    ).all()
+
+
 def describe(cluster: Cluster) -> dict[str, Any]:
     """Свойства кластера для запроса решения о правах."""
     return {"name": cluster.name, "provider": cluster.provider}
@@ -498,6 +516,7 @@ __all__ = [
     "create_cluster",
     "describe",
     "expired",
+    "expiring",
     "find_cluster",
     "get_cluster",
     "ids_needing_work",
