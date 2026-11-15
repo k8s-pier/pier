@@ -14,7 +14,7 @@ from typing import Any
 
 from celery import Celery
 
-from pier import clusters, costs, delivery, scheduler
+from pier import backups, clusters, costs, delivery, scheduler
 from pier.config import get_settings
 from pier.container import Container, build_container
 from pier.reconcile import Reconciler
@@ -42,6 +42,10 @@ celery_app.conf.update(
         "deliver-events": {
             "task": "pier.deliver_events",
             "schedule": float(_settings.events.deliver_interval_seconds),
+        },
+        "process-backups": {
+            "task": "pier.process_backups",
+            "schedule": float(_settings.backups.interval_seconds),
         },
         "tick-schedules": {
             "task": "pier.tick_schedules",
@@ -124,3 +128,11 @@ def deliver_events() -> int:
         container.sessions, container.settings.events, _sender(), container.clock()
     )
     return result.delivered
+
+
+@celery_app.task(name="pier.process_backups")
+def process_backups() -> int:
+    """Продвинуть копии и восстановления, которые ждут исполнителя."""
+    container = _container()
+    progress = backups.advance(container.sessions, container.backups, container.clock())
+    return progress.backups + progress.restores + progress.policies

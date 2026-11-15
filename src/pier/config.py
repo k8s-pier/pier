@@ -106,6 +106,14 @@ class EventSettings(BaseModel):
     quota_warning_share: float = Field(default=0.9, gt=0, le=1)
 
 
+class BackupSettings(BaseModel):
+    """Резервные копии (K-11)."""
+
+    # Исполнитель копий: "fake" (без внешних систем). Velero появится отдельно.
+    engine: str = "fake"
+    interval_seconds: int = 10
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="PIER_",
@@ -128,6 +136,7 @@ class Settings(BaseSettings):
     costs: CostSettings = Field(default_factory=CostSettings)
     capi: CapiSettings = Field(default_factory=CapiSettings)
     events: EventSettings = Field(default_factory=EventSettings)
+    backups: BackupSettings = Field(default_factory=BackupSettings)
 
 
 @lru_cache

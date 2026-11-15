@@ -162,6 +162,15 @@ def transitions(
     return sorted((p for p in points if after < p.at <= until), key=lambda p: p.at)
 
 
+def sleep_intervals(
+    windows: Sequence[Window], tz: tzinfo, start: datetime, end: datetime
+) -> list[tuple[datetime, datetime]]:
+    """Интервалы сна, которые пересекаются с промежутком ``[start, end)``. Время в UTC."""
+    first = start.astimezone(tz).date() - timedelta(days=2)
+    last = end.astimezone(tz).date() + timedelta(days=1)
+    return [(a, b) for a, b in _merged(windows, tz, first, last) if b > start and a < end]
+
+
 def last_transition(
     windows: Sequence[Window], tz: tzinfo, after: datetime, until: datetime
 ) -> Transition | None:

@@ -17,7 +17,7 @@ from sqlalchemy import func, select, text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from pier import metrics
-from pier.api.routers import catalog, clusters
+from pier.api.routers import backups, catalog, clusters
 from pier.api.schemas import Problem
 from pier.config import get_settings
 from pier.container import Container, build_container
@@ -132,6 +132,7 @@ def create_app(container: Container) -> FastAPI:
 
     app.include_router(catalog.router)
     app.include_router(clusters.router)
+    app.include_router(backups.router)
     return app
 
 
