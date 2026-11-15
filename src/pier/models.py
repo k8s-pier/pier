@@ -84,6 +84,8 @@ class Quota(ResourceColumns, Base):
         ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True
     )
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+    # Когда платформу предупредили, что квота почти исчерпана. Пусто: занято меньше порога.
+    warned_at: Mapped[datetime | None]
 
 
 class QuotaReservation(ResourceColumns, Base):
@@ -150,6 +152,8 @@ class Cluster(Base):
     ttl_expires_at: Mapped[datetime | None]
     ttl_set_by: Mapped[str | None] = mapped_column(String(255))
     ttl_set_at: Mapped[datetime | None]
+    # Когда платформе отправлено предупреждение о скором удалении. Сбрасывается при смене срока.
+    ttl_warned_at: Mapped[datetime | None]
 
     # Фактическое состояние: пишет цикл согласования.
     observed_generation: Mapped[int] = mapped_column(Integer, default=0)

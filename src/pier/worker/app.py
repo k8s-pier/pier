@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import timedelta
 from functools import lru_cache
 from typing import Any
 
@@ -102,11 +103,14 @@ def refresh_prices() -> int:
 
 @celery_app.task(name="pier.tick_schedules")
 def tick_schedules() -> int:
-    """Проверить сроки жизни кластеров и границы окон сна."""
+    """Проверить сроки жизни, границы окон сна, предупреждения о сроке и квоте."""
     container = _container()
     now = container.clock()
     changed = scheduler.expire_clusters(container.sessions, now)
     changed += scheduler.apply_sleep_schedules(container.sessions, container.providers, now)
+    events = container.settings.events
+    scheduler.warn_expiring(container.sessions, now, timedelta(hours=events.expiring_lead_hours))
+    scheduler.warn_quota(container.sessions, now, events.quota_warning_share)
     for cluster_id in changed:
         reconcile_cluster.delay(str(cluster_id))
     return len(changed)

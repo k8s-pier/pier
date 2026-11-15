@@ -582,3 +582,57 @@ def test_ttl_is_limited_by_the_template(lab: Lab) -> None:
                 s, c, timedelta(days=-1), subject="alice", now=lab.clock()
             ),
         )
+
+
+# --- Предупреждения для платформы ---
+
+
+def test_expiring_warning_is_sent_once_per_ttl(lab: Lab) -> None:
+    cluster_id = lab.create(ttl=timedelta(days=3))
+    lab.reconciler.run_until_settled(cluster_id)
+    day = timedelta(hours=24)
+    assert scheduler.warn_expiring(lab.sessions, lab.clock(), day) == 0
+
+    lab.clock.advance(days=2, hours=1)
+    assert scheduler.warn_expiring(lab.sessions, lab.clock(), day) == 1
+    assert scheduler.warn_expiring(lab.sessions, lab.clock(), day) == 0  # повтор не шлёт заново
+    with lab.sessions() as session:
+        event = session.scalars(
+            select(OutboxEvent).where(OutboxEvent.type == "cluster.expiring")
+        ).one()
+    assert event.payload["cluster_id"] == str(cluster_id)
+    assert event.payload["expires_at"] == "2026-11-17T09:00:00Z"
+
+    # Срок продлили: предупреждение придёт заново, когда подойдёт новый срок.
+    lab.change(
+        cluster_id,
+        lambda s, c: clusters.set_ttl(s, c, timedelta(days=5), subject="alice", now=lab.clock()),
+    )
+    assert scheduler.warn_expiring(lab.sessions, lab.clock(), day) == 0
+    lab.clock.advance(days=4, hours=1)
+    assert scheduler.warn_expiring(lab.sessions, lab.clock(), day) == 1
+    assert lab.outbox().count("cluster.expiring") == 2
+
+
+def test_quota_warning_is_sent_once_per_crossing(lab: Lab) -> None:
+    cluster_id = lab.ready()
+    assert scheduler.warn_quota(lab.sessions, lab.clock(), 0.9) == 0  # занято 6 ядер из 32
+
+    # Предел опустили до занятого: квота исчерпана.
+    with lab.sessions.begin() as session:
+        quotas.set_limit(session, "team-a", SMALL_VECTOR)
+    assert scheduler.warn_quota(lab.sessions, lab.clock(), 0.9) == 1
+    assert scheduler.warn_quota(lab.sessions, lab.clock(), 0.9) == 0
+    with lab.sessions() as session:
+        event = session.scalars(
+            select(OutboxEvent).where(OutboxEvent.type == "quota.almost_exhausted")
+        ).one()
+    assert event.tenant == "team-a"
+    assert event.payload["resources"]["vcpu"] == {"used": 6, "limit": 6}
+
+    # Кластер удалён, квота свободна: отметка снята, следующее превышение сообщит снова.
+    lab.change(cluster_id, lambda s, c: clusters.request_delete(c, now=lab.clock()))
+    lab.reconciler.run_until_settled(cluster_id)
+    assert scheduler.warn_quota(lab.sessions, lab.clock(), 0.9) == 0
+    lab.ready("lab-02")
+    assert scheduler.warn_quota(lab.sessions, lab.clock(), 0.9) == 1
